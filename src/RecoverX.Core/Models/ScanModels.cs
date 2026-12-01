@@ -9,7 +9,8 @@ namespace RecoverX.Core.Models
         Unknown = 0, Verified = 1, Likely = 2, Partial = 3, Lost = 4, Unsupported = 5, Empty = 6
     }
 
-    public enum HeaderCheck { NotChecked = 0, Match = 1, Mismatch = 2, NoSignature = 3 }
+    /// <summary>Zeroed: Quick Scan found the file's start, middle and end all zeros (erased by SSD TRIM or wiped).</summary>
+    public enum HeaderCheck { NotChecked = 0, Match = 1, Mismatch = 2, NoSignature = 3, Zeroed = 4 }
 
     public enum ScanPhase { Opening = 1, Scanning = 2, Validating = 3, Paths = 4, Done = 5 }
 
@@ -41,7 +42,9 @@ namespace RecoverX.Core.Models
         None = 0, Resident = 1, PathUncertain = 2, Compressed = 4, Encrypted = 8, Sparse = 16,
         AttributeList = 32, PathTruncated = 64, HasStreams = 128, BadRuns = 256,
         NameGuessed = 512,      // FAT: first letter of a short name lost on deletion (shown as '_')
-        ChainFollowed = 1024    // exFAT: located through a FAT chain left intact
+        ChainFollowed = 1024,   // exFAT: located through a FAT chain left intact
+        RecycleBin = 2048,      // NTFS: still in the Windows Recycle Bin, data intact
+        NameRestored = 4096     // NTFS: original name and folder restored from the Recycle Bin's $I record
     }
 
     /// <summary>One file found by Quick Scan (file table) or Deep Scan (signature).</summary>

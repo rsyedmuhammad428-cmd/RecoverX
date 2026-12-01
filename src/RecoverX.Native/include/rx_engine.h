@@ -144,7 +144,8 @@ RX_API uint32_t rx_last_native_error(void);   /* thread-local Win32 error of the
 /* ---------------- Phase 3: NTFS Quick Scan (read-only) ---------------- */
 
 /* Result of a file-header check. */
-enum { RX_HDR_NOT_CHECKED = 0, RX_HDR_MATCH = 1, RX_HDR_MISMATCH = 2, RX_HDR_NO_SIGNATURE = 3 };
+enum { RX_HDR_NOT_CHECKED = 0, RX_HDR_MATCH = 1, RX_HDR_MISMATCH = 2, RX_HDR_NO_SIGNATURE = 3,
+       RX_HDR_ZEROED = 4 };   /* Quick Scan only: start, middle and end of the data read back as zeros (SSD TRIM / wiped) */
 
 /* Recovery condition, based on evidence gathered from the disk (never just "the name exists"). */
 enum {
@@ -162,7 +163,9 @@ enum {
     RX_ENT_RESIDENT = 1, RX_ENT_PATH_UNCERTAIN = 2, RX_ENT_COMPRESSED = 4, RX_ENT_ENCRYPTED = 8, RX_ENT_SPARSE = 16,
     RX_ENT_ATTR_LIST = 32, RX_ENT_NAME_TRUNCATED = 64, RX_ENT_HAS_STREAMS = 128, RX_ENT_BAD_RUNS = 256,
     RX_ENT_NAME_GUESSED = 512,     /* FAT: the first letter of a short 8.3 name is lost on deletion; shown as '_' */
-    RX_ENT_CHAIN_FOLLOWED = 1024   /* exFAT: data located through a FAT chain the deletion left intact */
+    RX_ENT_CHAIN_FOLLOWED = 1024,  /* exFAT: data located through a FAT chain the deletion left intact */
+    RX_ENT_RECYCLE_BIN = 2048,     /* NTFS: still in the Windows Recycle Bin (data intact); path restored from its $I record */
+    RX_ENT_NAME_RESTORED = 4096    /* NTFS: original name and folder restored from a Recycle Bin $I record */
 };
 
 /* RxScanOptions.flags */

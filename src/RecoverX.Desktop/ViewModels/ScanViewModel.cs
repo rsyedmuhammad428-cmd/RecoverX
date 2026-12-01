@@ -67,6 +67,8 @@ namespace RecoverX.Desktop.ViewModels
                 if (e.Origin == EntryOrigin.Snapshot)
                     detail = _l.Format(ConditionInfo.SnapshotTipKey, e.SnapshotTime.HasValue ? e.SnapshotTime.Value.ToLocalTime().ToString("g", _l.Culture) : "-");
                 else if (e.IsCarved) detail = _l.Format(ConditionInfo.CarvedTipKey(e), e.ClustersInUse, e.ClustersTotal);
+                else if (e.Header == HeaderCheck.Zeroed) detail = _l.Get("CondTip_Erased");
+                else if ((e.Flags & EntryFlags.RecycleBin) != 0) detail = _l.Get("CondTip_RecycleBin");
                 else if (e.Condition == RecoveryCondition.Partial) detail = _l.Format(ConditionInfo.TipKey(e.Condition), e.ClustersInUse, e.ClustersTotal);
                 else detail = _l.Get(ConditionInfo.TipKey(e.Condition));
                 _tip = detail + "\n" + _l.Get("Rating_Estimate");
@@ -86,11 +88,13 @@ namespace RecoverX.Desktop.ViewModels
                 }
             }
         }
-        public bool PathUncertain { get { return (Entry.Flags & (EntryFlags.PathUncertain | EntryFlags.NameGuessed)) != 0; } }
+        public bool PathUncertain { get { return (Entry.Flags & (EntryFlags.PathUncertain | EntryFlags.NameGuessed | EntryFlags.NameRestored | EntryFlags.RecycleBin)) != 0; } }
         public string PathUncertainText
         {
             get
             {
+                if ((Entry.Flags & EntryFlags.RecycleBin) != 0) return _l.Get("Scan_InRecycleBin");
+                if ((Entry.Flags & EntryFlags.NameRestored) != 0) return _l.Get("Scan_NameRestored");
                 if ((Entry.Flags & EntryFlags.NameGuessed) != 0) return _l.Get("Scan_NameGuessed");
                 return PathUncertain ? _l.Get("Scan_PathUncertain") : string.Empty;
             }
@@ -423,10 +427,17 @@ namespace RecoverX.Desktop.ViewModels
                 if (settings.DeepScanIncludeUsedSpace) Notices.Add(_l.Get("Deep_AllSpace"));
                 else if (fp.BitmapUnavailable) Notices.Add(_l.Get(ntfs ? "Deep_NoMapNtfs" : "Deep_NoMap"));
                 if (fp.ReadErrors > 0) Notices.Add(_l.Format("Deep_ReadErrors", fp.ReadErrors));
+                // On an SSD with TRIM the free space Deep Scan reads has been erased by the drive: say so instead of an empty list.
+                if (outcome.Entries.Count == 0 && _drive.Media == MediaType.Ssd && _drive.TrimEnabled == true && !outcome.Cancelled)
+                    Notices.Add(_l.Get("Deep_NoneTrim"));
                 Notices.Add(_l.Get("Deep_Contiguous"));
             }
             else
             {
+                int inBin = outcome.Entries.Count(x => (x.Flags & EntryFlags.RecycleBin) != 0);
+                if (inBin > 0) Notices.Add(_l.Format("Scan_InBinFound", inBin));
+                int erased = outcome.Entries.Count(x => x.Header == HeaderCheck.Zeroed);
+                if (erased > 0) Notices.Add(_l.Format("Scan_ErasedFound", erased, outcome.Entries.Count));
                 if (fp.BitmapUnavailable) Notices.Add(_l.Get("Scan_BitmapMissing"));
                 if (ScanService.IsFatFamily(_drive) && !string.Equals(_drive.FileSystem, "exFAT", StringComparison.OrdinalIgnoreCase))
                     Notices.Add(_l.Get("Fat_Contiguous"));

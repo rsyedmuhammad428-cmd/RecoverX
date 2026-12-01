@@ -27,12 +27,32 @@ struct Run {
 enum : uint32_t { ATTR_STANDARD_INFORMATION = 0x10, ATTR_ATTRIBUTE_LIST = 0x20, ATTR_FILE_NAME = 0x30, ATTR_DATA = 0x80, ATTR_END = 0xFFFFFFFFu };
 enum : uint16_t { ATTRF_COMPRESSED = 0x0001, ATTRF_ENCRYPTED = 0x4000, ATTRF_SPARSE = 0x8000 };
 
+// One non-resident piece of the unnamed $DATA attribute. A large or heavily fragmented file (typically a video) has
+// several, spread over its base record and extension records; together they cover VCN 0 .. end without gaps.
+struct DataExtent {
+    uint64_t start_vcn = 0, last_vcn = 0;
+    std::vector<Run> runs;
+    bool     ok = true;
+    uint16_t flags = 0;
+    bool     has_sizes = false;             // only the piece starting at VCN 0 carries the stream sizes
+    uint64_t alloc_size = 0, data_size = 0, init_size = 0;
+};
+
+// One $ATTRIBUTE_LIST entry that points at a piece of the unnamed $DATA attribute.
+struct AttrListData { uint64_t start_vcn = 0; uint64_t record_ref = 0; };   // record_ref: record number + sequence (high 16 bits)
+
 struct ParsedRecord {
     bool     in_use = false;
     bool     is_dir = false;
     uint16_t seq = 0;
     uint64_t base_ref = 0;                  // non-zero: this is an extension record of another file
-    bool     has_attr_list = false;         // attributes continue in other records (not followed in this version)
+    uint16_t base_seq = 0;                  // sequence number stored with base_ref
+    bool     has_attr_list = false;         // attributes continue in other records
+    bool     attr_list_resident = false;
+    uint32_t al_off = 0, al_len = 0;        // resident attribute list, relative to the record start
+    std::vector<Run> al_runs;               // non-resident attribute list (want_runs only)
+    uint64_t al_size = 0;
+    std::vector<DataExtent> extents;        // every non-resident unnamed $DATA piece in this record (want_runs only)
     bool     has_named_data = false;        // alternate data stream(s) present
     bool     have_name = false;
     std::wstring name;
@@ -63,6 +83,12 @@ bool     decode_runs(const uint8_t* p, size_t avail, uint64_t total_clusters, ui
                      std::vector<Run>& out, uint64_t& total_len);
 // Record must already have had fixups applied. Returns false if the header itself is unusable.
 bool     parse_record(const uint8_t* rec, uint32_t size, uint64_t total_clusters, bool want_runs, ParsedRecord& out);
+
+// Unnamed-$DATA entries of an attribute list's contents. Malformed entries end the walk.
+void     parse_attr_list(const uint8_t* p, size_t len, std::vector<AttrListData>& out);
+// Joins $DATA pieces into one run list. Pieces are ordered by VCN, duplicates dropped; returns true only when they
+// form one gap-free chain starting at VCN 0. `runs` gets the longest gap-free prefix in every case.
+bool     merge_extents(std::vector<const DataExtent*> parts, std::vector<Run>& runs, uint64_t& clusters);
 
 // File-content signature check (see rx_check_header).
 uint32_t check_header(const std::wstring& name, const uint8_t* data, uint32_t len);

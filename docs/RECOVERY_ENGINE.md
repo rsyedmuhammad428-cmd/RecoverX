@@ -33,7 +33,19 @@ CMake 3.15+ (verified with 4.5.0 + GCC 16.2 msvcrt, x64 and x86; MSVC not yet ru
 Linux builds use `platform_stub.cpp` (disk-image files act as volumes) so the portable logic is unit-testable; Windows builds use `platform_win.cpp`.
 
 ## Phase 3: NTFS notes
-- Parsing: boot sector (`parse_boot_sector`), update-sequence fixups (`apply_fixups`), attributes `$STANDARD_INFORMATION`, `$FILE_NAME` (Win32 name preferred over DOS/POSIX), `$DATA` (unnamed stream), `$ATTRIBUTE_LIST` (detected, not followed), data runs (`decode_runs`, rejects zero-length, out-of-volume and over-long run lists).
+- Parsing: boot sector (`parse_boot_sector`), update-sequence fixups (`apply_fixups`), attributes `$STANDARD_INFORMATION`, `$FILE_NAME` (Win32 name preferred over DOS/POSIX), `$DATA` (unnamed stream), `$ATTRIBUTE_LIST` (followed, see below), data runs (`decode_runs`, rejects zero-length, out-of-volume and over-long run lists).
+- Attribute lists: a large or heavily fragmented file (typically a video) keeps the rest of its cluster list in extension records.
+  `join_data` reads the `$ATTRIBUTE_LIST` (resident or not), loads every extension record it names, accepts it only if it still names
+  this file as its base (same sequence number, or one less after deletion) and has the same in-use state, and joins the `$DATA` pieces
+  in VCN order (`merge_extents`). The joined run list is kept with the result and used by `rx_ntfs_read_file`. A missing piece leaves
+  the file LOST with `RX_ENT_BAD_RUNS`. `$MFT` itself is joined the same way when it is fragmented, so records past its first piece
+  (often the most recently deleted files) are scanned too.
+- Recycle Bin: `$I` records (deleted or not) give the original path of their `$R` partner; deleted `$R` files and the contents of
+  deleted `$R` folders are reported under that path with `RX_ENT_NAME_RESTORED`. `$R` files still in `\$Recycle.Bin\<SID>\` are
+  reported too (`RX_ENT_RECYCLE_BIN`): their clusters are allocated by design, so only the header check grades them.
+- Erased data: when the free clusters of a deleted file read back as zeros at its start, middle and end, the header check is
+  `RX_HDR_ZEROED` and the condition LOST (FAT/exFAT as well). This is what SSD TRIM leaves; before, a type without a known
+  signature was rated LIKELY ("Excellent") and recovered as zeros.
 - Conditions (`RX_COND_*`): VERIFIED (clusters free + header matches, or resident + header matches), LIKELY (clusters free, type not verifiable), PARTIAL (some clusters reused), LOST (all reused, or header mismatch), UNSUPPORTED, EMPTY, UNKNOWN (bitmap unreadable).
 - `RxFileEntry` is 1120 bytes on Windows (`path[520]`); sizes/offsets are asserted at compile time (`tests/NativeTests/abi_layout_check.cpp`) and in the C# tests.
 - Tests: `tests/NativeTests/ntfs_tests.cpp` (pure + real image + cancellation + fuzz). Fixture generation: `tests/fixtures/make_ntfs_fixture.py`.

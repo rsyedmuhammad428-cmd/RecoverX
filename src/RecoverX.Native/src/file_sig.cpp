@@ -44,7 +44,18 @@ uint32_t check_header(const std::wstring& name, const uint8_t* d, uint32_t len) 
     if (is({"png"}))                return (len >= 8 && std::memcmp(d, "\x89PNG\r\n\x1A\n", 8) == 0) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
     if (is({"gif"}))                return starts(d, len, 0, "GIF8", 4) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
     if (is({"bmp"}))                return starts(d, len, 0, "BM", 2) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
-    if (is({"tif","tiff"}))         return (starts(d, len, 0, "II*\0", 4) || starts(d, len, 0, "MM\0*", 4)) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
+    // TIFF and the camera RAW formats built on it
+    if (is({"tif","tiff","dng","cr2","nef","nrw","arw","srw","pef"}))
+                                    return (starts(d, len, 0, "II*\0", 4) || starts(d, len, 0, "MM\0*", 4)) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
+    if (is({"orf"}))                return (starts(d, len, 0, "IIRO", 4) || starts(d, len, 0, "IIRS", 4) || starts(d, len, 0, "MMOR", 4)) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
+    if (is({"rw2"}))                return starts(d, len, 0, "IIU\0", 4) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
+    if (is({"raf"}))                return starts(d, len, 0, "FUJIFILMCCD-RAW", 15) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
+    if (is({"psd"}))                return starts(d, len, 0, "8BPS", 4) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
+    // ISO base media still images (iPhone / Android HEIC, AVIF, Canon CR3)
+    if (is({"heic","heif","avif","cr3"})) return starts(d, len, 4, "ftyp", 4) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
+    // AVCHD camcorder video: 192-byte packets, sync byte 0x47 after a 4-byte time code
+    if (is({"mts","m2ts"}))         return (len > 196 && d[4] == 0x47 && d[196] == 0x47) || (len > 4 && len <= 196 && d[4] == 0x47) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
+    if (is({"mpg","mpeg","vob"}))   return (len >= 4 && d[0] == 0 && d[1] == 0 && d[2] == 1 && (d[3] == 0xBA || d[3] == 0xB3)) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
     if (is({"webp"}))               return (starts(d, len, 0, "RIFF", 4) && starts(d, len, 8, "WEBP", 4)) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
     if (is({"pdf"}))                return starts(d, len, 0, "%PDF-", 5) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
     if (is({"zip","docx","xlsx","pptx","odt","ods","odp","jar","apk"}))
@@ -58,7 +69,7 @@ uint32_t check_header(const std::wstring& name, const uint8_t* d, uint32_t len) 
     if (is({"avi"}))                return (starts(d, len, 0, "RIFF", 4) && starts(d, len, 8, "AVI ", 4)) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
     if (is({"flac"}))               return starts(d, len, 0, "fLaC", 4) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
     if (is({"ogg"}))                return starts(d, len, 0, "OggS", 4) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
-    if (is({"mp4","m4v","m4a","mov","3gp"}))
+    if (is({"mp4","m4v","m4a","mov","3gp","3g2"}))
                                     return (starts(d, len, 4, "ftyp", 4) || starts(d, len, 4, "moov", 4) || starts(d, len, 4, "wide", 4) || starts(d, len, 4, "mdat", 4) || starts(d, len, 4, "free", 4)) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
     if (is({"mkv","webm"}))         return (len >= 4 && d[0] == 0x1A && d[1] == 0x45 && d[2] == 0xDF && d[3] == 0xA3) ? RX_HDR_MATCH : RX_HDR_MISMATCH;
     if (is({"wmv","wma","asf"}))    return (len >= 4 && d[0] == 0x30 && d[1] == 0x26 && d[2] == 0xB2 && d[3] == 0x75) ? RX_HDR_MATCH : RX_HDR_MISMATCH;

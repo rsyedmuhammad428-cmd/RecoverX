@@ -172,6 +172,54 @@ static void test_runs() {
     CHECK(decode_runs(nullptr, 0, 1000, 0, out, total) && out.empty());
 }
 
+// Pieces of $DATA spread over extension records (large / fragmented files, a fragmented $MFT).
+static void test_attr_list_and_merge() {
+    std::vector<uint8_t> al;
+    auto ent = [&](uint32_t type, uint64_t vcn, uint64_t ref, uint8_t name_len) {
+        size_t o = al.size(); al.resize(o + 0x20, 0);
+        w32(al, o, type); w16(al, o + 4, 0x20); al[o + 6] = name_len; al[o + 7] = 0x1A; w64(al, o + 8, vcn); w64(al, o + 0x10, ref);
+    };
+    ent(0x10, 0, 40, 0); ent(0x80, 0, 40 | (3ull << 48), 0); ent(0x80, 10, 41 | (3ull << 48), 0); ent(0x80, 0, 42, 2);   // last: named stream
+    std::vector<AttrListData> items;
+    parse_attr_list(al.data(), al.size(), items);
+    CHECK(items.size() == 2 && items[0].start_vcn == 0 && (items[1].record_ref & 0xFFFFFFFFFFFFull) == 41 && items[1].start_vcn == 10);
+    parse_attr_list(al.data(), al.size() - 5, items);                       // truncated last entry: ignored, no overread
+    CHECK(items.size() == 2);
+    auto bad = al; w16(bad, 0x20 + 4, 0);                                    // zero-length entry ends the walk
+    parse_attr_list(bad.data(), bad.size(), items);
+    CHECK(items.empty());
+    parse_attr_list(nullptr, 0, items);
+    CHECK(items.empty());
+
+    DataExtent a, b, c;
+    a.start_vcn = 0;  a.runs = { Run{0, 100, 6}, Run{6, -1, 4} };
+    b.start_vcn = 10; b.runs = { Run{10, 500, 5} };
+    c.start_vcn = 20; c.runs = { Run{20, 700, 2} };
+    std::vector<Run> runs; uint64_t cl = 0;
+    CHECK(merge_extents({&b, &a}, runs, cl) && runs.size() == 3 && cl == 15 && runs[2].vcn == 10 && runs[2].lcn == 500);   // any order
+    CHECK(merge_extents({&a, &b, &a}, runs, cl) && runs.size() == 3);                       // duplicate piece dropped
+    CHECK(!merge_extents({&a, &c}, runs, cl) && cl == 10 && runs.size() == 2);              // gap: prefix kept, not complete
+    CHECK(!merge_extents({&b}, runs, cl) && runs.empty());                                  // nothing at VCN 0
+    CHECK(!merge_extents({}, runs, cl));
+    b.ok = false;
+    CHECK(!merge_extents({&a, &b}, runs, cl) && cl == 10);                                  // damaged piece
+
+    // extension record holding a $DATA piece that starts at VCN 10
+    auto r = make_record(0);
+    apply_fixups(r.data(), 1024);
+    w64(r, 0x20, 77 | (5ull << 48));
+    size_t off = 0x38;
+    w32(r, off, 0x80); w32(r, off + 4, 0x48); r[off + 8] = 1; w64(r, off + 0x10, 10); w64(r, off + 0x18, 14); w16(r, off + 0x20, 0x40);
+    r[off + 0x40] = 0x11; r[off + 0x41] = 5; r[off + 0x42] = 0x20; r[off + 0x43] = 0;
+    w32(r, off + 0x48, 0xFFFFFFFFu);
+    ParsedRecord pr;
+    CHECK(parse_record(r.data(), 1024, 1000, true, pr));
+    CHECK(pr.base_ref == 77 && pr.base_seq == 5 && !pr.have_data && pr.extents.size() == 1);
+    CHECK(pr.extents.size() == 1 && pr.extents[0].start_vcn == 10 && !pr.extents[0].has_sizes && pr.extents[0].runs.size() == 1
+          && pr.extents[0].runs[0].vcn == 10 && pr.extents[0].runs[0].lcn == 32 && pr.extents[0].runs[0].len == 5);
+    CHECK(parse_record(r.data(), 1024, 1000, false, pr) && pr.extents.empty());            // runs only when asked for
+}
+
 static void test_header_signatures() {
     auto chk = [](const wchar_t* n, const std::vector<uint8_t>& d) { return check_header(n, d.data(), (uint32_t)d.size()); };
     CHECK(chk(L"a.JPG", {0xFF, 0xD8, 0xFF, 0xE0}) == RX_HDR_MATCH);
@@ -185,6 +233,16 @@ static void test_header_signatures() {
     CHECK(chk(L"x.txt", {'h', 'e', 'l', 'l', 'o', '\n'}) == RX_HDR_MATCH);
     CHECK(chk(L"x.txt", {0, 0, 0, 0}) == RX_HDR_MISMATCH);                  // NULs are not text
     CHECK(chk(L"x.txt", {1, 2, 3, 4, 5, 6, 7, 8}) == RX_HDR_MISMATCH);
+    CHECK(chk(L"IMG_0001.HEIC", {0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c'}) == RX_HDR_MATCH);
+    CHECK(chk(L"IMG_0001.heic", {0xFF, 0xD8, 0xFF, 0xE0}) == RX_HDR_MISMATCH);
+    CHECK(chk(L"a.CR2", {'I', 'I', '*', 0, 0x10, 0, 0, 0}) == RX_HDR_MATCH);
+    CHECK(chk(L"a.nef", {'M', 'M', 0, '*'}) == RX_HDR_MATCH);
+    CHECK(chk(L"a.rw2", {'I', 'I', 'U', 0}) == RX_HDR_MATCH);
+    CHECK(chk(L"a.mpg", {0, 0, 1, 0xBA}) == RX_HDR_MATCH);
+    std::vector<uint8_t> mts(200, 0); mts[4] = 0x47; mts[196] = 0x47;
+    CHECK(chk(L"00001.MTS", mts) == RX_HDR_MATCH);
+    mts[196] = 0;
+    CHECK(chk(L"00001.MTS", mts) == RX_HDR_MISMATCH);
     CHECK(chk(L"x.xyz", {1, 2, 3}) == RX_HDR_NO_SIGNATURE);
     CHECK(chk(L"noext", {1, 2, 3}) == RX_HDR_NO_SIGNATURE);
     CHECK(check_header(L"x.jpg", nullptr, 0) == RX_HDR_NOT_CHECKED);
@@ -390,7 +448,7 @@ static void test_real_ntfs_volume(const std::string& img, const std::string& man
     if (h) {
         CHECK(rx_ntfs_scan_run(h, nullptr) == RX_OK);
         rx_ntfs_scan_progress(h, &p);
-        CHECK((p.flags & RX_SCANP_TRUNCATED) && rx_ntfs_scan_result_count(h) == 10);
+        CHECKM((p.flags & RX_SCANP_TRUNCATED) && rx_ntfs_scan_result_count(h) == 10, "flags=%u count=%u", p.flags, rx_ntfs_scan_result_count(h));
         rx_ntfs_scan_destroy(h);
     }
 
@@ -406,6 +464,219 @@ static void test_real_ntfs_volume(const std::string& img, const std::string& man
         CHECK(hdr == 0);                                                          // non-resident files: header never read
         rx_ntfs_scan_destroy(h);
     }
+}
+
+// ---- MFT record surgery on a copy of the real image: reproduces layouts Windows creates but the fixture driver did not ----
+struct ImgMft { Geometry g; std::vector<Run> runs; };
+
+static uint64_t rec_offset(const ImgMft& m, uint64_t idx) {
+    uint64_t byte = idx * m.g.record_size, vcn = byte / m.g.cluster_size;
+    for (const Run& r : m.runs)
+        if (vcn >= r.vcn && vcn < r.vcn + r.len && r.lcn >= 0) return ((uint64_t)r.lcn + (vcn - r.vcn)) * m.g.cluster_size + byte % m.g.cluster_size;
+    return 0;
+}
+
+static bool load_rec(std::fstream& f, const ImgMft& m, uint64_t idx, std::vector<uint8_t>& r) {
+    r.assign(m.g.record_size, 0);
+    f.seekg((std::streamoff)rec_offset(m, idx));
+    f.read((char*)r.data(), r.size());
+    return f.good() && apply_fixups(r.data(), m.g.record_size);
+}
+
+// Applies the update sequence (the inverse of apply_fixups) and writes the record.
+static void store_rec(std::fstream& f, const ImgMft& m, uint64_t idx, std::vector<uint8_t> r) {
+    uint16_t uo = rd16(&r[4]), uc = rd16(&r[6]);
+    uint16_t usn = (uint16_t)(rd16(&r[uo]) + 1); if (!usn) usn = 1;
+    w16(r, uo, usn);
+    for (uint32_t i = 1; i < uc; ++i) { size_t pos = i * 512 - 2; r[uo + 2 * i] = r[pos]; r[uo + 2 * i + 1] = r[pos + 1]; w16(r, pos, usn); }
+    f.seekp((std::streamoff)rec_offset(m, idx));
+    f.write((const char*)r.data(), r.size());
+}
+
+static std::vector<uint8_t> encode_runs(const std::vector<Run>& runs) {
+    std::vector<uint8_t> o; int64_t prev = 0;
+    for (const Run& r : runs) {
+        uint8_t ln = 1; while (ln < 8 && (r.len >> (8 * ln))) ++ln;
+        uint8_t on = 0; int64_t d = 0;
+        if (r.lcn >= 0) {
+            d = r.lcn - prev; prev = r.lcn; on = 1;
+            while (on < 8 && !(d >= -(1ll << (8 * on - 1)) && d < (1ll << (8 * on - 1)))) ++on;
+        }
+        o.push_back((uint8_t)(ln | (on << 4)));
+        for (int k = 0; k < ln; ++k) o.push_back((uint8_t)(r.len >> (8 * k)));
+        for (int k = 0; k < on; ++k) o.push_back((uint8_t)((uint64_t)d >> (8 * k)));
+    }
+    o.push_back(0);
+    return o;
+}
+
+static std::vector<uint8_t> attr_res(uint32_t type, const std::vector<uint8_t>& content) {
+    std::vector<uint8_t> a((0x18 + content.size() + 7) & ~(size_t)7, 0);
+    w32(a, 0, type); w32(a, 4, (uint32_t)a.size()); w16(a, 0x0A, 0x18); w32(a, 0x10, (uint32_t)content.size()); w16(a, 0x14, 0x18);
+    std::memcpy(&a[0x18], content.data(), content.size());
+    return a;
+}
+
+static std::vector<uint8_t> attr_data(uint64_t svcn, const std::vector<Run>& runs, uint64_t alloc, uint64_t size, uint64_t init) {
+    auto mp = encode_runs(runs);
+    uint64_t n = 0; for (const Run& r : runs) n += r.len;
+    std::vector<uint8_t> a((0x40 + mp.size() + 7) & ~(size_t)7, 0);
+    w32(a, 0, 0x80); w32(a, 4, (uint32_t)a.size()); a[8] = 1; w16(a, 0x0A, 0x40);
+    w64(a, 0x10, svcn); w64(a, 0x18, svcn + n - 1); w16(a, 0x20, 0x40);
+    w64(a, 0x28, alloc); w64(a, 0x30, size); w64(a, 0x38, init);
+    std::memcpy(&a[0x40], mp.data(), mp.size());
+    return a;
+}
+
+static std::vector<uint8_t> build_rec(uint32_t rs, uint16_t seq, uint16_t flags, uint64_t base_ref, const std::vector<std::vector<uint8_t>>& attrs) {
+    std::vector<uint8_t> r(rs, 0);
+    std::memcpy(&r[0], "FILE", 4);
+    uint16_t uc = (uint16_t)(rs / 512 + 1);
+    w16(r, 4, 0x30); w16(r, 6, uc); w16(r, 0x30, 1); w16(r, 0x10, seq); w16(r, 0x12, 1);
+    uint32_t off = (0x30 + 2 * uc + 7) & ~7u;
+    w16(r, 0x14, (uint16_t)off); w16(r, 0x16, flags); w32(r, 0x1C, rs); w64(r, 0x20, base_ref); w16(r, 0x28, (uint16_t)(attrs.size() + 1));
+    for (size_t i = 0; i < attrs.size(); ++i) {
+        std::memcpy(&r[off], attrs[i].data(), attrs[i].size());
+        w16(r, off + 0x0E, (uint16_t)i);
+        off += (uint32_t)attrs[i].size();
+    }
+    w32(r, off, 0xFFFFFFFFu);
+    w32(r, 0x18, off + 8);
+    return r;
+}
+
+// Raw resident attributes of one type ($STANDARD_INFORMATION, $FILE_NAME) copied from a record.
+static std::vector<std::vector<uint8_t>> raw_attrs(const std::vector<uint8_t>& r, uint32_t type) {
+    std::vector<std::vector<uint8_t>> out;
+    uint32_t off = rd16(&r[0x14]), used = rd32(&r[0x18]);
+    while (off + 8 <= used) {
+        uint32_t t = rd32(&r[off]), len = rd32(&r[off + 4]);
+        if (t == 0xFFFFFFFFu || len < 24 || off + len > used) break;
+        if (t == type) out.emplace_back(r.begin() + off, r.begin() + off + len);
+        off += len;
+    }
+    return out;
+}
+
+static std::vector<uint8_t> al_content(const std::vector<std::pair<uint64_t, uint64_t>>& data_pieces) {   // (start_vcn, record ref)
+    std::vector<uint8_t> c;
+    for (const auto& p : data_pieces) {
+        size_t o = c.size(); c.resize(o + 0x20, 0);
+        w32(c, o, 0x80); w16(c, o + 4, 0x20); c[o + 7] = 0x1A; w64(c, o + 8, p.first); w64(c, o + 0x10, p.second);
+    }
+    return c;
+}
+
+static void test_record_layouts(const std::string& src_img, const std::string& manifest, const std::string& tmpdir) {
+    std::string img = tmpdir + "/rx_layouts.img";
+    { std::ifstream in(src_img, std::ios::binary); std::ofstream out(img, std::ios::binary | std::ios::trunc); out << in.rdbuf(); }
+    std::map<std::string, std::string> sha;                      // manifest path -> sha256
+    { std::ifstream mf(manifest); for (std::string l; std::getline(mf, l);) { auto f = split_tabs(l); if (f.size() > 3 && f[0] == "F") sha[f[1]] = f[3]; } }
+
+    std::map<std::wstring, uint64_t> mft;                        // original scan: path -> record number
+    { RxScanHandle h = open_scan(img); CHECK(h != nullptr); if (!h) return;
+      rx_ntfs_scan_run(h, nullptr);
+      for (const auto& e : all_results(h)) mft[e.path] = e.mft_number;
+      rx_ntfs_scan_destroy(h); }
+    const wchar_t* need[] = { L"\\frag\\frag.zip", L"\\pics\\big_video.mp4", L"\\pics\\photo1.jpg", L"\\docs\\report.pdf",
+                              L"\\many\\f001.txt", L"\\many\\f003.txt", L"\\many\\f005.txt" };
+    for (const wchar_t* n : need) CHECKM(mft.count(n), "record not found in the fixture: %ls", n);
+    for (const wchar_t* n : need) if (!mft.count(n)) return;
+
+    std::fstream f(img, std::ios::in | std::ios::out | std::ios::binary);
+    ImgMft m;
+    std::vector<uint8_t> boot(512);
+    f.read((char*)boot.data(), 512);
+    f.seekg(0, std::ios::end);
+    CHECK(parse_boot_sector(boot.data(), 512, (uint64_t)f.tellg(), m.g) == RX_OK);
+    { std::vector<uint8_t> r0(m.g.record_size); f.seekg((std::streamoff)(m.g.mft_lcn * m.g.cluster_size)); f.read((char*)r0.data(), r0.size());
+      ParsedRecord p0; CHECK(apply_fixups(r0.data(), m.g.record_size) && parse_record(r0.data(), m.g.record_size, m.g.total_clusters, true, p0));
+      m.runs = p0.runs; }
+    const uint32_t rs = m.g.record_size;
+
+    // (a) fragmented file whose cluster list continues in an extension record (base keeps VCN 0, extension the rest)
+    uint64_t base = mft[L"\\frag\\frag.zip"], ext = mft[L"\\many\\f001.txt"];
+    std::vector<uint8_t> r, rx;
+    ParsedRecord pr;
+    CHECK(load_rec(f, m, base, r) && parse_record(r.data(), rs, m.g.total_clusters, true, pr) && pr.runs.size() >= 4);
+    uint16_t ext_seq = 0;
+    { CHECK(load_rec(f, m, ext, rx)); ext_seq = rd16(&rx[0x10]); }
+    size_t k = pr.runs.size() / 2;
+    std::vector<Run> first(pr.runs.begin(), pr.runs.begin() + k), rest(pr.runs.begin() + k, pr.runs.end());
+    auto si = raw_attrs(r, 0x10), fn = raw_attrs(r, 0x30);
+    std::vector<std::vector<uint8_t>> attrs = si;
+    attrs.push_back(attr_res(0x20, al_content({ {0, base | ((uint64_t)pr.seq << 48)}, {rest[0].vcn, ext | ((uint64_t)ext_seq << 48)} })));
+    attrs.insert(attrs.end(), fn.begin(), fn.end());
+    attrs.push_back(attr_data(0, first, pr.alloc_size, pr.data_size, pr.init_size));
+    store_rec(f, m, base, build_rec(rs, pr.seq, 0, 0, attrs));
+    { auto d = attr_data(rest[0].vcn, rest, 0, 0, 0); w64(d, 0x28, 0); store_rec(f, m, ext, build_rec(rs, ext_seq, 0, base | ((uint64_t)pr.seq << 48), {d})); }
+
+    // (b) video whose whole $DATA lives in an extension record (base record has no $DATA at all)
+    uint64_t vbase = mft[L"\\pics\\big_video.mp4"], vext = mft[L"\\many\\f003.txt"];
+    ParsedRecord vp;
+    CHECK(load_rec(f, m, vbase, r) && parse_record(r.data(), rs, m.g.total_clusters, true, vp) && vp.have_data && !vp.data_resident);
+    CHECK(load_rec(f, m, vext, rx));
+    uint16_t vext_seq = rd16(&rx[0x10]);
+    attrs = raw_attrs(r, 0x10);
+    attrs.push_back(attr_res(0x20, al_content({ {0, vext | ((uint64_t)vext_seq << 48)} })));
+    fn = raw_attrs(r, 0x30); attrs.insert(attrs.end(), fn.begin(), fn.end());
+    store_rec(f, m, vbase, build_rec(rs, vp.seq, 0, 0, attrs));
+    store_rec(f, m, vext, build_rec(rs, vext_seq, 0, vbase | ((uint64_t)vp.seq << 48), { attr_data(0, vp.runs, vp.alloc_size, vp.data_size, vp.init_size) }));
+
+    // (c) emptied Recycle Bin: photo1.jpg renamed to its "$R" name, plus the matching "$I" record holding the original path
+    uint64_t rbase = mft[L"\\pics\\photo1.jpg"], ibase = mft[L"\\many\\f005.txt"];
+    ParsedRecord rp;
+    CHECK(load_rec(f, m, rbase, r) && parse_record(r.data(), rs, m.g.total_clusters, true, rp));
+    attrs = raw_attrs(r, 0x10);
+    attrs.push_back(attr_res(0x30, fn_content(rp.parent_ref, L"$RAB12CD.jpg", 1, 100)));
+    { auto d = raw_attrs(r, 0x80); attrs.insert(attrs.end(), d.begin(), d.end()); }
+    store_rec(f, m, rbase, build_rec(rs, rp.seq, 0, 0, attrs));
+    std::wstring orig = L"C:\\Users\\me\\Holiday\\beach.jpg";
+    std::vector<uint8_t> info(28 + 2 * (orig.size() + 1), 0);
+    w64(info, 0, 2); w64(info, 8, rp.data_size); w64(info, 16, 132000000000000000ull); w32(info, 24, (uint32_t)orig.size() + 1);
+    for (size_t i = 0; i < orig.size(); ++i) w16(info, 28 + 2 * i, (uint16_t)orig[i]);
+    CHECK(load_rec(f, m, ibase, rx));
+    store_rec(f, m, ibase, build_rec(rs, rd16(&rx[0x10]), 0, 0,
+        { raw_attrs(rx, 0x10)[0], attr_res(0x30, fn_content(rp.parent_ref, L"$IAB12CD.jpg", 1, 100)), attr_res(0x80, info) }));
+
+    // (d) SSD TRIM: the clusters of a deleted file now read as zeros
+    ParsedRecord zp;
+    CHECK(load_rec(f, m, mft[L"\\docs\\report.pdf"], r) && parse_record(r.data(), rs, m.g.total_clusters, true, zp));
+    std::vector<char> zeros(m.g.cluster_size, 0);
+    for (const Run& run : zp.runs) for (uint64_t c = 0; c < run.len && run.lcn >= 0; ++c) { f.seekp((std::streamoff)((run.lcn + c) * m.g.cluster_size)); f.write(zeros.data(), zeros.size()); }
+    f.close();
+
+    RxScanHandle h = open_scan(img);
+    CHECK(h != nullptr);
+    if (!h) return;
+    CHECK(rx_ntfs_scan_run(h, nullptr) == RX_OK);
+    auto res = all_results(h);
+    std::map<std::wstring, uint32_t> at;
+    for (uint32_t i = 0; i < res.size(); ++i) at[res[i].path] = i;
+
+    auto expect_intact = [&](const wchar_t* path, const std::string& want_sha, uint32_t flag, const char* what) {
+        auto it = at.find(path);
+        CHECKM(it != at.end(), "%s: %ls not reported", what, path);
+        if (it == at.end()) return;
+        const RxFileEntry& e = res[it->second];
+        CHECKM(e.condition == RX_COND_VERIFIED, "%s: condition %s", what, cond_name(e.condition));
+        CHECKM((e.flags & flag) == flag, "%s: flags 0x%x", what, e.flags);
+        RxStatus st; uint64_t total = 0;
+        std::string got = read_sha(h, it->second, e.size, &st, &total);
+        CHECKM(st == RX_OK && got == want_sha, "%s: recovered %llu bytes, sha %s (status %d)", what, (unsigned long long)total, got.c_str(), (int)st);
+    };
+    expect_intact(L"\\frag\\frag.zip", sha["\\frag\\frag.zip"], RX_ENT_ATTR_LIST, "split $DATA");
+    expect_intact(L"\\pics\\big_video.mp4", sha["\\pics\\big_video.mp4"], RX_ENT_ATTR_LIST, "$DATA only in extension record");
+    expect_intact(L"\\Users\\me\\Holiday\\beach.jpg", sha["\\pics\\photo1.jpg"], RX_ENT_NAME_RESTORED, "Recycle Bin name");
+    CHECK(at.count(L"\\pics\\$RAB12CD.jpg") == 0 && at.count(L"\\pics\\$IAB12CD.jpg") == 0);
+    {
+        int runs = rx::ntfs_debug_run_count(h, at[L"\\frag\\frag.zip"]);
+        CHECKM(runs == (int)pr.runs.size(), "joined run list has %d runs, expected %u", runs, (unsigned)pr.runs.size());
+    }
+    auto z = at.find(L"\\docs\\report.pdf");
+    CHECK(z != at.end() && res[z->second].condition == RX_COND_LOST && res[z->second].header_check == RX_HDR_ZEROED);
+    rx_ntfs_scan_destroy(h);
+    std::remove(img.c_str());
 }
 
 static void test_cancellation(const std::string& img) {
@@ -523,6 +794,7 @@ int main(int argc, char** argv) {
     test_boot_sector();
     test_fixups_and_records();
     test_runs();
+    test_attr_list_and_merge();
     test_header_signatures();
     test_struct_layout();
 #if !defined(_WIN32) || defined(RX_ALLOW_IMAGE_FILES)
@@ -534,6 +806,7 @@ int main(int argc, char** argv) {
     std::string img = dir + "/ntfs_basic.img", manifest = dir + "/ntfs_basic.manifest.tsv";
     { std::ifstream t(img, std::ios::binary); if (!t.good()) { std::printf("fixture image not found: %s\n", img.c_str()); return 2; } }
     test_real_ntfs_volume(img, manifest);
+    test_record_layouts(img, manifest, tmp);
     test_cancellation(img);
     test_bad_volumes(tmp);
     test_truncated_image(img, tmp);

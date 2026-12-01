@@ -1,4 +1,5 @@
 #include "ntfs_format.h"
+#include <algorithm>
 #include <cstring>
 
 namespace rx { namespace ntfs {
@@ -115,6 +116,7 @@ bool parse_record(const uint8_t* rec, uint32_t size, uint64_t total_clusters, bo
     o.in_use = (flags & 1) != 0;
     o.is_dir = (flags & 2) != 0;
     o.base_ref = rd64(rec + 0x20) & 0x0000FFFFFFFFFFFFull;
+    o.base_seq = rd16(rec + 0x26);
 
     uint32_t off = first;
     for (int guard = 0; guard < 256 && off + 8 <= used; ++guard) {
@@ -127,7 +129,18 @@ bool parse_record(const uint8_t* rec, uint32_t size, uint64_t total_clusters, bo
         uint32_t name_len = a[9];
         uint16_t aflags = rd16(a + 0x0C);
 
-        if (type == ATTR_ATTRIBUTE_LIST) o.has_attr_list = true;
+        if (type == ATTR_ATTRIBUTE_LIST && !o.has_attr_list) {
+            o.has_attr_list = true;
+            if (!nonres) {
+                uint32_t clen = rd32(a + 0x10), coff = rd16(a + 0x14);
+                if ((uint64_t)coff + clen <= alen) { o.attr_list_resident = true; o.al_off = off + coff; o.al_len = clen; }
+            } else if (want_runs && alen >= 0x40 && rd64(a + 0x10) == 0) {
+                uint32_t rl = rd16(a + 0x20);
+                uint64_t n = 0;
+                if (rl >= 0x40 && rl < alen && decode_runs(a + rl, alen - rl, total_clusters, 0, o.al_runs, n)) o.al_size = rd64(a + 0x30);
+                else o.al_runs.clear();
+            }
+        }
 
         if (!nonres && (type == ATTR_STANDARD_INFORMATION || type == ATTR_FILE_NAME)) {
             uint32_t clen = rd32(a + 0x10), coff = rd16(a + 0x14);
@@ -147,6 +160,21 @@ bool parse_record(const uint8_t* rec, uint32_t size, uint64_t total_clusters, bo
                 }
             }
         } else if (type == ATTR_DATA) {
+            if (name_len == 0 && nonres && want_runs && alen >= 0x40) {
+                // Every piece, whatever VCN it starts at, so pieces spread over several records can be joined later.
+                uint32_t rl = rd16(a + 0x20);
+                if (rl >= 0x40 && rl < alen && o.extents.size() < 4096) {
+                    DataExtent x;
+                    x.start_vcn = rd64(a + 0x10); x.last_vcn = rd64(a + 0x18); x.flags = aflags;
+                    if (x.start_vcn == 0) {
+                        x.has_sizes = true;
+                        x.alloc_size = rd64(a + 0x28); x.data_size = rd64(a + 0x30); x.init_size = rd64(a + 0x38);
+                    }
+                    uint64_t n = 0;
+                    x.ok = decode_runs(a + rl, alen - rl, total_clusters, x.start_vcn, x.runs, n);
+                    o.extents.push_back(std::move(x));
+                }
+            }
             if (name_len != 0) o.has_named_data = true;      // alternate stream: ignored
             else if (!o.have_data) {
                 if (!nonres) {
@@ -174,6 +202,41 @@ bool parse_record(const uint8_t* rec, uint32_t size, uint64_t total_clusters, bo
         off += alen;
     }
     return true;
+}
+
+void parse_attr_list(const uint8_t* p, size_t len, std::vector<AttrListData>& out) {
+    out.clear();
+    size_t off = 0;
+    while (off + 0x1A <= len && out.size() < 65536) {
+        uint32_t type = rd32(p + off);
+        uint16_t rlen = rd16(p + off + 4);
+        if (type == ATTR_END || rlen < 0x1A || off + rlen > len) break;
+        uint8_t name_len = p[off + 6];
+        if (type == ATTR_DATA && name_len == 0) {
+            AttrListData d;
+            d.start_vcn = rd64(p + off + 8);
+            d.record_ref = rd64(p + off + 0x10);
+            out.push_back(d);
+        }
+        off += rlen;
+    }
+}
+
+bool merge_extents(std::vector<const DataExtent*> parts, std::vector<Run>& runs, uint64_t& clusters) {
+    runs.clear(); clusters = 0;
+    std::sort(parts.begin(), parts.end(), [](const DataExtent* a, const DataExtent* b) { return a->start_vcn < b->start_vcn; });
+    uint64_t next = 0;
+    for (size_t i = 0; i < parts.size(); ++i) {
+        const DataExtent* x = parts[i];
+        if (i > 0 && x->start_vcn == parts[i - 1]->start_vcn) continue;      // same piece seen twice
+        if (!x->ok || x->start_vcn != next) return false;                    // damaged piece, or a piece is missing
+        uint64_t covered = 0;
+        for (const Run& r : x->runs) { runs.push_back(r); covered += r.len; }
+        if (covered == 0) return false;
+        next += covered;
+        clusters = next;
+    }
+    return !runs.empty();
 }
 
 }} // namespace

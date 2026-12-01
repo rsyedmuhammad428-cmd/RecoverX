@@ -185,7 +185,8 @@ namespace RecoverX.Core.Services
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is EngineException) { _log.Warn("Header re-check skipped: " + ex.Message); }
             }
 
-            if (e.Condition == RecoveryCondition.Partial) { r.Outcome = RecoveryOutcome.Suspect; r.ReasonKey = "Reason_PartlyOverwritten"; }
+            if (e.Header == HeaderCheck.Zeroed) { r.Outcome = RecoveryOutcome.Suspect; r.ReasonKey = "Reason_Erased"; }
+            else if (e.Condition == RecoveryCondition.Partial) { r.Outcome = RecoveryOutcome.Suspect; r.ReasonKey = "Reason_PartlyOverwritten"; }
             else if (e.Condition == RecoveryCondition.Lost) { r.Outcome = RecoveryOutcome.Suspect; r.ReasonKey = "Reason_Overwritten"; }
             else if (header == HeaderCheck.Mismatch) { r.Outcome = RecoveryOutcome.Suspect; r.ReasonKey = "Reason_HeaderMismatch"; }
             else if (header == HeaderCheck.Match) r.Outcome = RecoveryOutcome.Verified;

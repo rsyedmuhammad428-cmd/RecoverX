@@ -448,10 +448,25 @@ struct RxFatScan {
         uint8_t head[kHeaderBytes];
         uint32_t want = (uint32_t)std::min<uint64_t>(f.size, kHeaderBytes);
         if (read_data(f, 0, head, want) == want) {
+            if (zeroed(f, head, want)) { f.header = RX_HDR_ZEROED; f.cond = RX_COND_LOST; return; }
             f.header = rx::ntfs::check_header(f.name, head, want);
             if (f.header == RX_HDR_MATCH) f.cond = RX_COND_VERIFIED;
             else if (f.header == RX_HDR_MISMATCH) f.cond = RX_COND_LOST;
         }
+    }
+
+    // True when the start (already in `head`), middle and end of the data are all zeros: erased by flash TRIM or wiped.
+    bool zeroed(const FEntry& f, const uint8_t* head, uint32_t n) {
+        for (uint32_t i = 0; i < n; ++i) if (head[i]) return false;
+        uint8_t buf[4096];
+        uint64_t offs[2] = { (f.size / 2) & ~511ull, f.size > sizeof buf ? (f.size - sizeof buf) & ~511ull : 0 };
+        for (uint64_t off : offs) {
+            uint32_t want = (uint32_t)std::min<uint64_t>(sizeof buf, f.size - off);
+            uint32_t got = read_data(f, off, buf, want);
+            if (got == 0) return false;
+            for (uint32_t i = 0; i < got; ++i) if (buf[i]) return false;
+        }
+        return true;
     }
 
     // Reads file content through its cluster runs; bytes past the valid-data length are zeros. Returns bytes produced.

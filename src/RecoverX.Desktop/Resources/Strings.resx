@@ -89,7 +89,7 @@
   <data name="Source_Native" xml:space="preserve"><value>Windows storage query</value></data>
   <data name="Source_NativePartial" xml:space="preserve"><value>Windows storage query (partial)</value></data>
   <data name="Source_Basic" xml:space="preserve"><value>Basic (native engine unavailable)</value></data>
-  <data name="Warn_Trim" xml:space="preserve"><value>SSD with TRIM enabled: deleted files may be permanently erased and unrecoverable.</value></data>
+  <data name="Warn_Trim" xml:space="preserve"><value>SSD with TRIM enabled: the drive erases deleted files, usually within seconds. Expect file names but empty (all-zero) content, and an empty Deep Scan. Only files still in the Recycle Bin, restore points and backups can help here.</value></data>
   <data name="Warn_SsdNoTrim" xml:space="preserve"><value>SSD / flash media: recovery chances are usually lower than on a hard disk.</value></data>
   <data name="Verify_Confirm_Title" xml:space="preserve"><value>Verify read access</value></data>
   <data name="Verify_Confirm_Body" xml:space="preserve"><value>RecoverX will open {0} read-only and read its first sector to identify the file system. Nothing is written to the drive. Continue?</value></data>
@@ -236,6 +236,8 @@ Total size: {3}</value></data>
   <data name="CondTip_Likely" xml:space="preserve"><value>The data area is unused. The file type could not be verified.</value></data>
   <data name="CondTip_Partial" xml:space="preserve"><value>{0} of {1} clusters are now used by other files. Recovered data will be incomplete.</value></data>
   <data name="CondTip_Lost" xml:space="preserve"><value>The data area has been reused, or the content no longer matches the file type.</value></data>
+  <data name="CondTip_Erased" xml:space="preserve"><value>The file's data reads back as all zeros. The drive erased it after deletion (SSD TRIM) or it was wiped. No software can bring this content back; only the name and dates remain.</value></data>
+  <data name="CondTip_RecycleBin" xml:space="preserve"><value>This file is still in the Windows Recycle Bin, so its data is intact. You can also restore it from the Recycle Bin itself.</value></data>
   <data name="CondTip_Unsupported" xml:space="preserve"><value>Compressed, encrypted or otherwise unsupported data cannot be recovered yet.</value></data>
   <data name="CondTip_Empty" xml:space="preserve"><value>The file had no content. Only its name and dates can be restored.</value></data>
   <data name="CondTip_Unknown" xml:space="preserve"><value>RecoverX could not assess this file.</value></data>
@@ -265,6 +267,7 @@ Files are copied to a new folder there. Nothing on {3} is modified. Continue?</v
   <data name="Reason_HeaderMismatch" xml:space="preserve"><value>the file header does not match its type</value></data>
   <data name="Reason_PartlyOverwritten" xml:space="preserve"><value>part of its data area was reused by other files</value></data>
   <data name="Reason_Overwritten" xml:space="preserve"><value>its data area was reused or no longer matches</value></data>
+  <data name="Reason_Erased" xml:space="preserve"><value>the drive had already erased its data (all zeros)</value></data>
   <data name="Reason_ShortRead" xml:space="preserve"><value>fewer bytes could be read than the file size</value></data>
   <data name="Reason_ReadError" xml:space="preserve"><value>the data could not be read</value></data>
   <data name="Reason_WriteError" xml:space="preserve"><value>the file could not be written</value></data>
@@ -299,7 +302,10 @@ Files are copied to a new folder there. Nothing on {3} is modified. Continue?</v
   <data name="Deep_ReadErrors" xml:space="preserve"><value>{0} region(s) of the drive could not be read and were skipped. The drive may be failing; consider a professional service before using it further.</value></data>
   <data name="Deep_Contiguous" xml:space="preserve"><value>Deep Scan cannot recover original file names or folders. It assumes each file is stored in one piece: fragmented or partly overwritten files are rated Partial or Poor, never Excellent.</value></data>
   <data name="Deep_Summary" xml:space="preserve"><value>Deep Scan found {0} file(s) by signature on {1}.</value></data>
+  <data name="Deep_NoneTrim" xml:space="preserve"><value>Nothing was found because this is an SSD with TRIM enabled: Windows tells the SSD which space is free and the drive erases it, usually within seconds of deletion. Deep Scan reads exactly that free space, so it finds only zeros. To get deleted files back from this drive use a Restore points scan, the Recycle Bin, or a cloud/backup copy. Deep Scan works well on USB sticks, memory cards and hard disks.</value></data>
   <data name="Scan_Summary_All" xml:space="preserve"><value>Quick Scan found {0} deleted file(s) on {1}.</value></data>
+  <data name="Scan_InBinFound" xml:space="preserve"><value>{0} file(s) are still in the Windows Recycle Bin. Their data is intact and they are listed under their original names.</value></data>
+  <data name="Scan_ErasedFound" xml:space="preserve"><value>{0} of {1} file(s) were erased by the drive after deletion: their data reads back as zeros. This is SSD TRIM (or a wipe), not a scan problem, and no recovery program can restore that content. Try the Recycle Bin, a Restore points scan, OneDrive/Google Photos or another backup.</value></data>
   <data name="Scan_Summary_Ratings" xml:space="preserve"><value>Excellent: {0}   Partial: {1}   Poor: {2}   Not recoverable: {3}</value></data>
   <data name="Scan_Paused" xml:space="preserve"><value>Paused. The drive is not being read.</value></data>
   <data name="Scan_Pause" xml:space="preserve"><value>Pause</value></data>
@@ -374,6 +380,8 @@ Files are copied to a new folder there. Nothing on {3} is modified. Continue?</v
   <data name="Preview_HexTruncated" xml:space="preserve"><value>(Only the first 4 KB are shown.)</value></data>
   <data name="Preview_TypeMismatch" xml:space="preserve"><value>The name says {0}, but the content is not a {0} file. It may have been overwritten, or it is not what its name suggests.</value></data>
   <data name="Scan_NameGuessed" xml:space="preserve"><value>First letter of the name was lost on deletion (shown as _)</value></data>
+  <data name="Scan_NameRestored" xml:space="preserve"><value>Original name and folder restored from the Recycle Bin</value></data>
+  <data name="Scan_InRecycleBin" xml:space="preserve"><value>Still in the Recycle Bin (data intact)</value></data>
   <data name="Scan_Err_NotFat" xml:space="preserve"><value>{0} cannot be read as FAT32 or exFAT. It may be damaged. Try Deep Scan, which does not need the file system.</value></data>
   <data name="Fat_Contiguous" xml:space="preserve"><value>FAT32 erases a deleted file's list of clusters, so RecoverX reads each file as one continuous piece. Files that were stored in pieces (fragmented) may be rated Partial or come back damaged; check them with Preview.</value></data>
   <data name="ScanType_Snapshot" xml:space="preserve"><value>Restore points</value></data>

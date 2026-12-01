@@ -519,11 +519,13 @@ bool parse_zip(Reader& rd, Result& r) {
         }
         uint16_t ver = le16(p + 4), flags = le16(p + 6), method = le16(p + 8);
         uint32_t nl = le16(p + 26), el = le16(p + 28);
+        uint64_t csize = le32(p + 18);
         if (ver > 100 || !zip_method_ok(method) || nl == 0 || nl > 4096) { if (locals == 0) return false; r.evidence |= RX_EV_CORRUPT; break; }
+        // Every field of the header is read above: the next b.at() may refill or move the buffer, which leaves `p` dangling.
+        p = nullptr;
         const uint8_t* nm = b.at(pos + 30, nl + el);
         if (!nm) { r.evidence |= RX_EV_TRUNCATED; break; }
         note_name(z, nm, nl);
-        uint64_t csize = le32(p + 18);
         if (csize == 0xFFFFFFFFu) {                                                     // ZIP64 extra field
             uint32_t e = 0; bool found = false;
             while (e + 4 <= el) {
@@ -553,6 +555,8 @@ bool parse_zip(Reader& rd, Result& r) {
             if (!e) break;
             uint64_t entries = le16(e + 10), cd_size = le32(e + 12), cd_off = le32(e + 16);
             uint32_t comment = le16(e + 20);
+            const bool single_disk = le16(e + 4) == 0 && le16(e + 6) == 0;
+            e = nullptr;                                                     // the ZIP64 reads below may move the buffer
             bool zip64 = cd_off == 0xFFFFFFFFu || cd_size == 0xFFFFFFFFu || entries == 0xFFFF;
             uint64_t cd_end = q;
             if (zip64 && q >= 20) {
@@ -565,7 +569,7 @@ bool parse_zip(Reader& rd, Result& r) {
                     }
                 }
             }
-            if (le16(e + 4) == 0 && le16(e + 6) == 0 && cd_off + cd_size == cd_end && entries > 0) {
+            if (single_disk && cd_off + cd_size == cd_end && entries > 0) {
                 uint64_t end = q + 22 + comment;
                 if (end > rd.available()) { r.evidence |= RX_EV_TRUNCATED; r.size = rd.available(); finish(r); return true; }
                 r.size = end;
@@ -628,7 +632,10 @@ bool parse_isobmff(Reader& rd, Result& r) {
         if (size == 0) { r.evidence |= RX_EV_CORRUPT; break; }           // "extends to end of file": end unknown when carving
         if (size < hdr) { if (boxes == 0) return false; r.evidence |= RX_EV_CORRUPT; break; }
         if (boxes == 0 && (std::memcmp(p + 4, "ftyp", 4) != 0 || size > 4096)) return false;
-        if (std::memcmp(p + 4, "moov", 4) == 0) {
+        char type[4];
+        std::memcpy(type, p + 4, 4);
+        p = nullptr;                                                      // the moov walk below may move the buffer
+        if (std::memcmp(type, "moov", 4) == 0) {
             moov = true;
             uint64_t c = pos + hdr, ce = pos + size;
             for (int i = 0; i < 64 && c + 8 <= ce; ++i) {                 // look for the movie header inside moov
@@ -646,8 +653,8 @@ bool parse_isobmff(Reader& rd, Result& r) {
                 c += cs;
             }
         }
-        if (std::memcmp(p + 4, "mdat", 4) == 0) mdat = true;
-        if (std::memcmp(p + 4, "meta", 4) == 0) meta = true;
+        if (std::memcmp(type, "mdat", 4) == 0) mdat = true;
+        if (std::memcmp(type, "meta", 4) == 0) meta = true;
         if (pos + size > avail || pos + size > max_size(RX_FT_ISOBMFF)) { r.evidence |= RX_EV_TRUNCATED; pos = std::min<uint64_t>(avail, pos + size); break; }
         last_hdr = pos;
         pos += size;
