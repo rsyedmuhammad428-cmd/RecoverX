@@ -22,16 +22,28 @@ namespace RecoverX.Desktop.Views
             set { SetValue(ViewportHeightProperty, value); }
         }
 
+        /// <summary>The height below which the page would clip its content. Set by the page,
+        /// because WPF caps a child's DesiredSize at the height it was offered, so the child's
+        /// own minimum cannot be read back from Measure.</summary>
+        public static readonly DependencyProperty MinContentHeightProperty = DependencyProperty.Register(
+            nameof(MinContentHeight), typeof(double), typeof(ViewportFillPanel),
+            new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsMeasure));
+
+        public double MinContentHeight
+        {
+            get { return (double)GetValue(MinContentHeightProperty); }
+            set { SetValue(MinContentHeightProperty, value); }
+        }
+
         protected override Size MeasureOverride(Size constraint)
         {
             if (Child == null) return new Size();
             double height = ViewportHeight;
             if (double.IsNaN(height) || height <= 0)
                 height = double.IsInfinity(constraint.Height) ? 600 : constraint.Height;
+            height = Math.Max(height, MinContentHeight);
             Child.Measure(new Size(constraint.Width, height));
-            // A Grid reports its minimum (Auto rows + MinHeight of star rows) even when that
-            // exceeds the height it was given; use it so nothing is cut off.
-            return new Size(Child.DesiredSize.Width, Math.Max(height, Child.DesiredSize.Height));
+            return new Size(Child.DesiredSize.Width, height);
         }
 
         protected override Size ArrangeOverride(Size arrangeSize)

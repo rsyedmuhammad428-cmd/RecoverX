@@ -1,8 +1,8 @@
 <UserControl x:Class="RecoverX.Desktop.Views.ScanView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:loc="clr-namespace:RecoverX.Desktop.Services" xmlns:v="clr-namespace:RecoverX.Desktop.Views">
     <!-- Page scroll bar: appears only when the window is too short for the whole page. -->
     <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <v:ViewportFillPanel ViewportHeight="{Binding ViewportHeight, ElementName=PageScroll}">
-    <Grid>
+    <v:ViewportFillPanel x:Name="PagePanel" ViewportHeight="{Binding ViewportHeight, ElementName=PageScroll}">
+    <Grid x:Name="RootGrid">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
@@ -45,7 +45,7 @@
         </Border>
 
         <!-- Results -->
-        <Grid Grid.Row="1" Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}">
+        <Grid Grid.Row="1" x:Name="ResultsGrid" Visibility="{Binding HasResults, Converter={StaticResource BoolToVis}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
@@ -209,20 +209,21 @@
                 <StackPanel Grid.Column="0" x:Name="RecoverControls">
                     <TextBlock Text="{Binding SelectedText}" FontWeight="SemiBold"/>
                     <TextBlock Text="{loc:Loc Scan_Destination}" Margin="0,8,0,2"/>
+                    <!-- Recover sits on the same line as the folder box so it stays visible on short windows. -->
                     <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <TextBox Text="{Binding Destination, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Input}" IsEnabled="{Binding CanEditSelection}"/>
                         <Button Grid.Column="1" Content="{loc:Loc Scan_Browse}" Command="{Binding BrowseCommand}" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0"/>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="10,0,0,0">
+                            <Button Content="{loc:Loc Scan_Recover}" Command="{Binding RecoverCommand}" Style="{StaticResource PrimaryButton}"/>
+                            <Button Content="{loc:Loc Scan_Cancel}" Command="{Binding CancelCommand}" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"
+                                    Visibility="{Binding IsRecovering, Converter={StaticResource BoolToVis}}"/>
+                            <Button Content="{loc:Loc Recover_OpenFolder}" Command="{Binding OpenFolderCommand}" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"
+                                    Visibility="{Binding CanOpenFolder, Converter={StaticResource BoolToVis}}"/>
+                        </StackPanel>
                     </Grid>
                     <TextBlock Text="{Binding DestinationHint}" Style="{StaticResource Muted}" FontSize="11" Margin="0,2,0,6"/>
                     <CheckBox Content="{loc:Loc Scan_PreserveFolders}" IsChecked="{Binding PreserveFolders}" IsEnabled="{Binding CanEditSelection}"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                        <Button Content="{loc:Loc Scan_Recover}" Command="{Binding RecoverCommand}" Style="{StaticResource PrimaryButton}" Margin="0,0,10,0"/>
-                        <Button Content="{loc:Loc Scan_Cancel}" Command="{Binding CancelCommand}" Style="{StaticResource PrimaryButton}" Margin="0,0,10,0"
-                                Visibility="{Binding IsRecovering, Converter={StaticResource BoolToVis}}"/>
-                        <Button Content="{loc:Loc Recover_OpenFolder}" Command="{Binding OpenFolderCommand}" Style="{StaticResource PrimaryButton}"
-                                Visibility="{Binding CanOpenFolder, Converter={StaticResource BoolToVis}}"/>
-                    </StackPanel>
                     <StackPanel Visibility="{Binding IsRecovering, Converter={StaticResource BoolToVis}}" Margin="0,10,0,0">
                         <TextBlock Text="{Binding RecoveryText}" TextTrimming="CharacterEllipsis"/>
                         <ProgressBar Minimum="0" Maximum="1" Value="{Binding RecoveryProgress, Mode=OneWay}" Height="8" Margin="0,4,0,0"
